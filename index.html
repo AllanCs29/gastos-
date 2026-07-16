@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cuentas Claras</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans p-4 md:p-8">
+
+    <div class="max-w-3xl mx-auto bg-white rounded-xl shadow-md overflow-hidden">
+        <div class="bg-slate-800 p-4 text-white flex justify-between items-center">
+            <h1 class="text-xl font-bold">💸 Cuentas Claras</h1>
+            <button onclick="toggleConfig()" class="text-sm bg-slate-600 px-3 py-1 rounded hover:bg-slate-500">⚙️ Configuración</button>
+        </div>
+
+        <!-- Panel de Configuración Oculto -->
+        <div id="configPanel" class="p-4 bg-slate-200 border-b hidden">
+            <h2 class="font-bold mb-2">Conexión a GitHub</h2>
+            <p class="text-xs text-slate-600 mb-4">Estos datos se guardan solo en tu navegador.</p>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2 mb-2">
+                <input type="text" id="ghOwner" placeholder="Tu usuario (ej. allancasaos)" class="p-2 rounded border w-full">
+                <input type="text" id="ghRepo" placeholder="Nombre del repo (ej. gastos)" class="p-2 rounded border w-full">
+                <input type="password" id="ghToken" placeholder="Personal Access Token" class="p-2 rounded border w-full">
+            </div>
+            <button onclick="guardarConfig()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm w-full font-bold">Guardar y Cargar Datos</button>
+        </div>
+
+        <div class="p-4">
+            <!-- Estado de carga -->
+            <div id="status" class="text-sm text-center font-bold text-blue-600 mb-4 hidden">Cargando datos desde GitHub...</div>
+
+            <!-- Matriz de Saldos -->
+            <div class="mb-8">
+                <h2 class="text-lg font-bold border-b pb-2 mb-4">📊 Quién le debe a quién</h2>
+                <div id="saldosContenedor" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <p class="text-slate-500 text-sm">Carga la configuración para ver los saldos.</p>
+                </div>
+            </div>
+
+            <!-- Formulario de Registro -->
+            <div class="bg-slate-50 p-4 rounded-lg border border-slate-200 mb-8">
+                <h2 class="text-lg font-bold mb-4">📝 Registrar Nuevo Gasto / Pago</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                    <div>
+                        <label class="block text-sm font-bold mb-1">Concepto:</label>
+                        <input type="text" id="concepto" placeholder="Ej. Tacos o Pago a Allan" class="p-2 border rounded w-full">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-bold mb-1">Monto ($):</label>
+                        <input type="number" id="monto" placeholder="0.00" class="p-2 border rounded w-full">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-bold mb-1">¿Quién pagó?</label>
+                        <select id="pagador" class="p-2 border rounded w-full"></select>
+                    </div>
+                </div>
+                
+                <div class="mb-4">
+                    <label class="block text-sm font-bold mb-2">¿Entre quiénes se divide? (Selecciona a los involucrados)</label>
+                    <div id="involucrados" class="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">
+                        <!-- Checkboxes dinámicos -->
+                    </div>
+                </div>
+                
+                <button onclick="registrarGasto()" class="bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-2 px-4 rounded w-full">
+                    Guardar Gasto en GitHub
+                </button>
+            </div>
+
+            <!-- Historial -->
+            <div>
+                <h2 class="text-lg font-bold border-b pb-2 mb-4">🕒 Historial de Movimientos</h2>
+                <ul id="historial" class="space-y-2 text-sm"></ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let datosDb = { usuarios: [], gastos: [] };
+        let fileSha = "";
+
+        // 1. Inicialización y UI de Configuración
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('ghOwner').value = localStorage.getItem('ghOwner') || '';
+            document.getElementById('ghRepo').value = localStorage.getItem('ghRepo') || '';
+            document.getElementById('ghToken').value = localStorage.getItem('ghToken') || '';
+            
+            if(localStorage.getItem('ghToken')) cargarDatos();
+            else toggleConfig();
+        });
+
+        function toggleConfig() {
+            document.getElementById('configPanel').classList.toggle('hidden');
+        }
+
+        function guardarConfig() {
+            localStorage.setItem('ghOwner', document.getElementById('ghOwner').value.trim());
+            localStorage.setItem('ghRepo', document.getElementById('ghRepo').value.trim());
+            localStorage.setItem('ghToken', document.getElementById('ghToken').value.trim());
+            toggleConfig();
+            cargarDatos();
+        }
+
+        // 2. Conexión a GitHub API
+        async function apiGitHub(method, body = null) {
+            const owner = localStorage.getItem('ghOwner');
+            const repo = localStorage.getItem('ghRepo');
+            const token = localStorage.getItem('ghToken');
+            
+            if(!owner || !repo || !token) {
+                alert("Faltan datos de configuración de GitHub.");
+                return null;
+            }
+
+            const url = `https://api.github.com/repos/${owner}/${repo}/contents/datos.json`;
+            const options = {
+                method: method,
+                headers: {
+                    'Authorization': `token ${token}`,
+                    'Content-Type': 'application/json'
+                }
+            };
+            if (body) options.body = JSON.stringify(body);
+
+            try {
+                const response = await fetch(url, options);
+                if (!response.ok) throw new Error(`Error: ${response.status}`);
+                return await response.json();
+            } catch (error) {
+                alert("Error conectando con GitHub: Revise consola o sus credenciales.");
+                console.error(error);
+                return null;
+            }
+        }
+
+        // 3. Lógica de Datos
+        async function cargarDatos() {
+            document.getElementById('status').classList.remove('hidden');
+            const data = await apiGitHub('GET');
+            document.getElementById('status').classList.add('hidden');
+
+            if (data && data.content) {
+                fileSha = data.sha;
+                // Decodificar Base64 manejando acentos UTF-8
+                const jsonString = decodeURIComponent(escape(atob(data.content)));
+                datosDb = JSON.parse(jsonString);
+                renderizarUI();
+            }
+        }
+
+        async function registrarGasto() {
+            const concepto = document.getElementById('concepto').value.trim();
+            const monto = parseFloat(document.getElementById('monto').value);
+            const pagador = document.getElementById('pagador').value;
+            
+            const checkboxes = document.querySelectorAll('input[name="involucrado"]:checked');
+            const involucrados = Array.from(checkboxes).map(cb => cb.value);
+
+            if (!concepto || isNaN(monto) || monto <= 0 || involucrados.length === 0) {
+                alert("Llena todos los campos correctamente y selecciona al menos un involucrado.");
+                return;
+            }
+
+            const nuevoGasto = {
+                id: Date.now(),
+                fecha: new Date().toLocaleDateString(),
+                concepto, monto, pagador, involucrados
+            };
+
+            datosDb.gastos.unshift(nuevoGasto); // Agregar al inicio
+            
+            document.getElementById('status').innerText = "Guardando en GitHub...";
+            document.getElementById('status').classList.remove('hidden');
+
+            // Codificar a Base64 manejando acentos UTF-8
+            const contentEncoded = btoa(unescape(encodeURIComponent(JSON.stringify(datosDb, null, 2))));
+            
+            const body = {
+                message: `Nuevo movimiento: ${concepto}`,
+                content: contentEncoded,
+                sha: fileSha
+            };
+
+            const response = await apiGitHub('PUT', body);
+            
+            if (response) {
+                fileSha = response.content.sha; // Actualizar el SHA para futuros guardados
+                document.getElementById('concepto').value = '';
+                document.getElementById('monto').value = '';
+                renderizarUI();
+                alert("Guardado correctamente en GitHub.");
+            }
+            document.getElementById('status').classList.add('hidden');
+            document.getElementById('status').innerText = "Cargando datos desde GitHub...";
+        }
+
+        // 4. Lógica Matemática de Saldos y Renderizado
+        function renderizarUI() {
+            // Llenar selectores
+            const selectPagador = document.getElementById('pagador');
+            const divInvolucrados = document.getElementById('involucrados');
+            selectPagador.innerHTML = '';
+            divInvolucrados.innerHTML = '';
+
+            datosDb.usuarios.forEach(user => {
+                selectPagador.innerHTML += `<option value="${user}">${user}</option>`;
+                divInvolucrados.innerHTML += `
+                    <label class="flex items-center space-x-2 bg-white p-2 rounded border">
+                        <input type="checkbox" name="involucrado" value="${user}" class="form-checkbox text-blue-600" checked>
+                        <span>${user}</span>
+                    </label>
+                `;
+            });
+
+            // Mostrar historial
+            const historialLista = document.getElementById('historial');
+            historialLista.innerHTML = '';
+            datosDb.gastos.forEach(g => {
+                historialLista.innerHTML += `
+                    <li class="bg-white p-3 rounded border shadow-sm flex justify-between items-center">
+                        <div>
+                            <span class="font-bold block">${g.concepto}</span>
+                            <span class="text-xs text-slate-500">${g.fecha} | Pagó: ${g.pagador} | Entre: ${g.involucrados.length}</span>
+                        </div>
+                        <div class="font-bold text-red-500">$${g.monto.toFixed(2)}</div>
+                    </li>
+                `;
+            });
+
+            calcularMatrizSaldos();
+        }
+
+        function calcularMatrizSaldos() {
+            // Inicializar matriz de deudas: matriz[deudor][acreedor] = monto
+            let deudas = {};
+            datosDb.usuarios.forEach(u1 => {
+                deudas[u1] = {};
+                datosDb.usuarios.forEach(u2 => { deudas[u1][u2] = 0; });
+            });
+
+            // Procesar cada gasto
+            datosDb.gastos.forEach(gasto => {
+                let fraccion = gasto.monto / gasto.involucrados.length;
+                gasto.involucrados.forEach(involucrado => {
+                    if (involucrado !== gasto.pagador) {
+                        deudas[involucrado][gasto.pagador] += fraccion;
+                    }
+                });
+            });
+
+            // Simplificar deudas cruzadas (Si A debe a B $100 y B debe a A $40, neteamos a que A debe $60 a B)
+            datosDb.usuarios.forEach(A => {
+                datosDb.usuarios.forEach(B => {
+                    if (A !== B) {
+                        let aDebeAb = deudas[A][B];
+                        let bDebeAa = deudas[B][A];
+
+                        if (aDebeAb > bDebeAa) {
+                            deudas[A][B] = aDebeAb - bDebeAa;
+                            deudas[B][A] = 0;
+                        } else {
+                            deudas[B][A] = bDebeAa - aDebeAb;
+                            deudas[A][B] = 0;
+                        }
+                    }
+                });
+            });
+
+            // Renderizar resultados
+            const contenedor = document.getElementById('saldosContenedor');
+            contenedor.innerHTML = '';
+            let deudasExisten = false;
+
+            datosDb.usuarios.forEach(deudor => {
+                let htmlDeudas = '';
+                datosDb.usuarios.forEach(acreedor => {
+                    if (deudas[deudor][acreedor] > 0.01) {
+                        htmlDeudas += `<div class="text-sm text-red-600 mb-1">Debe <b>$${deudas[deudor][acreedor].toFixed(2)}</b> a ${acreedor}</div>`;
+                        deudasExisten = true;
+                    }
+                });
+                
+                if (htmlDeudas !== '') {
+                    contenedor.innerHTML += `
+                        <div class="bg-white p-3 rounded border shadow-sm">
+                            <div class="font-bold mb-2 pb-1 border-b">${deudor}</div>
+                            ${htmlDeudas}
+                        </div>
+                    `;
+                }
+            });
+
+            if(!deudasExisten) {
+                contenedor.innerHTML = `<div class="col-span-2 text-center text-emerald-600 font-bold p-4 bg-emerald-50 rounded">¡Todo está saldado! No hay deudas.</div>`;
+            }
+        }
+    </script>
+</body>
+</html>
